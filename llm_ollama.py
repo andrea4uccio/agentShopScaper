@@ -11,6 +11,7 @@ load_dotenv()
 
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
+NUMERO_QUERY = int(os.getenv("NUMERO_QUERY", 10))  # query totali, compresa la tua
 
 client = Client(host=OLLAMA_HOST, timeout=300)
 logger = logging.getLogger(__name__)
@@ -30,13 +31,13 @@ def chiedi_json(prompt: str, schema: Dict, temperatura: float) -> Dict:
 
 # ====================== GENERAZIONE QUERY ======================
 
-def genera_query(ricerca_utente: str, numero_query: int) -> List[str]:
+def genera_query(ricerca_utente: str, numero_query: int = NUMERO_QUERY) -> List[str]:
     """Trasforma la richiesta dell'utente in query mirate per i marketplace."""
     prompt = f"""
 Sei un esperto di abiti storici del Settecento veneziano.
 Richiesta dell'utente: {ricerca_utente!r}
 
-Genera esattamente {numero_query} query di ricerca in italiano per Subito.it ed eBay Italia. e aggiungi la ricerca originale dell'utente
+Genera esattamente {numero_query} query di ricerca in italiano per Subito.it ed eBay Italia, compresa la richiesta originale dell'utente.
 
 Regole:
 - Resta fedele alla richiesta (genere, tipo di capo, stile). Non aggiungere colori o materiali non richiesti.

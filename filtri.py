@@ -7,7 +7,7 @@ from typing import Dict, Optional
 
 # ====================== IMPOSTAZIONI ======================
 
-PREZZO_MIN = 0            # euro
+PREZZO_MIN = 50            # euro
 PREZZO_MAX = 700          # euro (None = nessun limite)
 
 # Regioni cercate su Subito. Ogni regione in più moltiplica le ricerche (e i costi).
@@ -16,6 +16,8 @@ REGIONI_SUBITO = ["Veneto"]
 
 CENTRO = (45.4934, 12.1087)   # Mirano (latitudine, longitudine)
 RAGGIO_KM = 100               # None = nessun limite di distanza
+FACEBOOK_LOCALITA = "Mirano"
+MERCATO = "it"                # paese per Vinted, Wallapop ed eBay
 
 MAX_ITEM = 25                 # annunci per query e per sito
 
@@ -26,9 +28,9 @@ SITI = {
     "vinted": True,
     "wallapop": True,
     "etsy": True,
+    "facebook": True,     # parte solo se FACEBOOK_ACTOR è compilato
 }
 CAMBIO_USD_EUR = 0.86         # Etsy è in dollari: aggiorna il cambio (1 $ = x €)
-VINTED_DETTAGLI = False       # True = scarica le descrizioni (più costoso e lento)
 
 # ==========================================================
 
@@ -99,3 +101,75 @@ def zona_ok(annuncio: Dict) -> bool:
         logger.warning("Posizione non verificata (%s): %s", luogo, e)
         return True
     return punto is None or distanza_km(CENTRO, punto) <= RAGGIO_KM
+
+
+# ================== PARAMETRI DEGLI ACTOR ==================
+# Ogni funzione traduce le impostazioni nel formato del suo actor.
+
+def _prezzi(nome_min: str, nome_max: str, converti=lambda x: x) -> Dict:
+    parametri = {}
+    if PREZZO_MIN:
+        parametri[nome_min] = converti(PREZZO_MIN)
+    if PREZZO_MAX is not None:
+        parametri[nome_max] = converti(PREZZO_MAX)
+    return parametri
+
+
+def parametri_subito(query: str, regione: Optional[str]) -> Dict:
+    parametri = {"keywords": [query], "maxItems": MAX_ITEM, **_prezzi("minPrice", "maxPrice")}
+    if regione:
+        parametri["region"] = regione
+    return parametri
+
+
+def parametri_ebay(query: str) -> Dict:
+    return {
+        "searchQueries": [query],
+        "marketplace": f"ebay.{MERCATO}",
+        "maxItems": MAX_ITEM,
+        **_prezzi("minPrice", "maxPrice"),
+    }
+
+
+def parametri_vinted(query: str) -> Dict:
+    return {
+        "mode": "Search Items",
+        "query": query,
+        "market": MERCATO,
+        "max_results": MAX_ITEM,
+        **_prezzi("price_from", "price_to", str),  # l'actor vuole del testo
+    }
+
+
+def parametri_wallapop(query: str) -> Dict:
+    parametri = {
+        "keyword": query,
+        "country": MERCATO.upper(),
+        "maxItems": MAX_ITEM,
+        **_prezzi("minPrice", "maxPrice", int),
+    }
+    if RAGGIO_KM is not None:
+        parametri["latitude"], parametri["longitude"] = CENTRO
+        parametri["distanceKm"] = RAGGIO_KM
+    return parametri
+
+
+def parametri_etsy(queries: list) -> Dict:
+    return {
+        "searchQueries": queries,
+        "maxItemsPerQuery": MAX_ITEM,
+        "maxItems": MAX_ITEM * len(queries),
+        "shipsTo": MERCATO.upper(),
+        **_prezzi("minPrice", "maxPrice", lambda euro: int(euro / CAMBIO_USD_EUR)),
+    }
+
+
+def parametri_facebook(queries: list) -> Dict:
+    return {
+        "queries": queries,
+        "location": FACEBOOK_LOCALITA,
+        "maxItemsPerQuery": MAX_ITEM,
+        "includeListingDetails": True,
+        "sortBy": "best_match",
+        "availability": "in_stock",
+    }

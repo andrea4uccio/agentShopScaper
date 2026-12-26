@@ -25,7 +25,6 @@ if not TELEGRAM_TOKEN:
 
 VERIFICA_IA = True      # False = invia i risultati senza verifica IA
 MOSTRA_SCARTATI = False  # True = invia alla fine anche gli annunci scartati dall'IA
-NUMERO_QUERY = int(os.getenv("NUMERO_QUERY", 10))
 
 ETICHETTA_OK = "✅ <b>APPROVATO dall'IA</b>"
 ETICHETTA_SCARTATO = "❌ <b>SCARTATO dall'IA</b> (da controllare)"
@@ -173,7 +172,7 @@ async def cerca(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         await update.message.reply_text(f"🧠 Sto elaborando la ricerca:\n\n{richiesta}")
 
-        queries = await asyncio.to_thread(genera_query, richiesta, NUMERO_QUERY)
+        queries = await asyncio.to_thread(genera_query, richiesta)
         if not queries:
             await context.bot.send_message(chat_id, "Non sono riuscito a generare le query.")
             return

@@ -8,7 +8,6 @@ from apify_client import ApifyClient
 from dotenv import load_dotenv
 
 import filtri
-from filtri import MAX_ITEM
 
 load_dotenv()
 
@@ -16,8 +15,11 @@ APIFY_TOKEN = os.getenv("APIFY_TOKEN")
 if not APIFY_TOKEN:
     raise ValueError("Manca APIFY_TOKEN nel file .env")
 
-FACEBOOK_LOCATION = os.getenv("FACEBOOK_LOCATION", "Mirano")
-FACEBOOK_ACTOR = os.getenv("FACEBOOK_ACTOR", "").strip()  # ID Actor Apify, facoltativo
+# ID degli actor, letti dal file .env (vuoto = sito non usato)
+ACTOR = {
+    sito: os.getenv(f"{sito.upper()}_ACTOR", "").strip()
+    for sito in ("subito", "ebay", "vinted", "wallapop", "etsy", "facebook")
+}
 
 MAX_CONCURRENT_SEARCHES = 3
 
@@ -38,101 +40,42 @@ def esegui_actor(actor_id: str, run_input: Dict, nome: str) -> List[Dict]:
         return []
 
 
-def filtri_prezzo() -> Dict:
-    parametri = {}
-    if filtri.PREZZO_MIN:
-        parametri["minPrice"] = filtri.PREZZO_MIN
-    if filtri.PREZZO_MAX is not None:
-        parametri["maxPrice"] = filtri.PREZZO_MAX
-    return parametri
-
-
 def cerca_subito(query: str) -> List[Dict]:
     annunci = []
     for regione in filtri.REGIONI_SUBITO or [None]:
-        parametri = {"keywords": [query], "maxItems": MAX_ITEM, **filtri_prezzo()}
-        if regione:
-            parametri["region"] = regione
-        annunci += esegui_actor("adrisin/subito-scraper", parametri, f"Subito ({query})")
-    # La distanza da Mirano si controlla qui: l'actor non ha il raggio in km
+        parametri = filtri.parametri_subito(query, regione)
+        annunci += esegui_actor(ACTOR["subito"], parametri, f"Subito ({query})")
+    # La distanza si controlla qui: l'actor non ha il raggio in km
     return [a for a in annunci if filtri.zona_ok(a)]
 
 
 def cerca_ebay(query: str) -> List[Dict]:
-    annunci = esegui_actor(
-        "dami_studio/ebay-scraper",
-        {
-            "searchQueries": [query],
-            "marketplace": "ebay.it",
-            "maxItems": MAX_ITEM,
-            **filtri_prezzo(),
-        },
-        f"eBay ({query})",
-    )
+    annunci = esegui_actor(ACTOR["ebay"], filtri.parametri_ebay(query), f"eBay ({query})")
     # Scarta le righe di servizio dell'actor (nessun risultato, errori)
     return [a for a in annunci if a.get("recordType") != "note"]
 
 
-def cerca_facebook(queries: List[str]) -> List[Dict]:
-    """Facebook: tutte le query in una sola esecuzione."""
-    return esegui_actor(
-        FACEBOOK_ACTOR,
-        {
-            "queries": queries,
-            "location": FACEBOOK_LOCATION,
-            "maxItemsPerQuery": MAX_ITEM,
-            "includeListingDetails": True,
-            "sortBy": "best_match",
-            "availability": "in_stock",
-        },
-        "Facebook Marketplace",
-    )
-
-
-def cerca_vinted(queries: List[str]) -> List[Dict]:
-    """Vinted: tutte le query in una sola esecuzione."""
-    parametri = {
-        "searchQueries": queries,
-        "country": "it",
-        "order": "relevance",
-        "maxItems": MAX_ITEM * len(queries),  # totale, diviso tra le query
-        "includeItemDetails": filtri.VINTED_DETTAGLI,
-    }
-    if filtri.PREZZO_MIN:
-        parametri["priceFrom"] = filtri.PREZZO_MIN
-    if filtri.PREZZO_MAX is not None:
-        parametri["priceTo"] = filtri.PREZZO_MAX
-    annunci = esegui_actor("scrapesage/vinted-scraper", parametri, "Vinted")
-    return [a for a in annunci if a.get("type", "item") == "item"]
+def cerca_vinted(query: str) -> List[Dict]:
+    annunci = []
+    parametri = filtri.parametri_vinted(query)
+    for a in esegui_actor(ACTOR["vinted"], parametri, f"Vinted ({query})"):
+        if not a.get("url"):  # riga "nessun risultato"
+            continue
+        a["price"] = a.get("price_amount")
+        a["photo"] = a.get("photo_url")
+        annunci.append(a)
+    return annunci
 
 
 def cerca_wallapop(query: str) -> List[Dict]:
-    parametri = {"keyword": query, "country": "IT", "maxItems": MAX_ITEM}
-    if filtri.PREZZO_MIN:
-        parametri["minPrice"] = int(filtri.PREZZO_MIN)
-    if filtri.PREZZO_MAX is not None:
-        parametri["maxPrice"] = int(filtri.PREZZO_MAX)
-    if filtri.RAGGIO_KM is not None:
-        parametri["latitude"], parametri["longitude"] = filtri.CENTRO
-        parametri["distanceKm"] = filtri.RAGGIO_KM
-    return esegui_actor("nogards95/wallapop-scraper", parametri, f"Wallapop ({query})")
+    parametri = filtri.parametri_wallapop(query)
+    return esegui_actor(ACTOR["wallapop"], parametri, f"Wallapop ({query})")
 
 
 def cerca_etsy(queries: List[str]) -> List[Dict]:
-    """Etsy: tutte le query in una sola esecuzione, prezzi convertiti in euro."""
-    parametri = {
-        "searchQueries": queries,
-        "maxItemsPerQuery": MAX_ITEM,
-        "maxItems": MAX_ITEM * len(queries),
-        "shipsTo": "IT",
-    }
-    if filtri.PREZZO_MIN:
-        parametri["minPrice"] = int(filtri.PREZZO_MIN / filtri.CAMBIO_USD_EUR)
-    if filtri.PREZZO_MAX is not None:
-        parametri["maxPrice"] = int(filtri.PREZZO_MAX / filtri.CAMBIO_USD_EUR)
-
+    """Tutte le query in una sola esecuzione, prezzi convertiti in euro."""
     annunci = []
-    for a in esegui_actor("dami_studio/etsy-scraper", parametri, "Etsy"):
+    for a in esegui_actor(ACTOR["etsy"], filtri.parametri_etsy(queries), "Etsy"):
         if a.get("recordType") != "listing":
             continue
         dollari = a.get("price")
@@ -140,6 +83,10 @@ def cerca_etsy(queries: List[str]) -> List[Dict]:
             a["price"] = f"€ {dollari * filtri.CAMBIO_USD_EUR:.2f} circa (${dollari})"
         annunci.append(a)
     return annunci
+
+
+def cerca_facebook(queries: List[str]) -> List[Dict]:
+    return esegui_actor(ACTOR["facebook"], filtri.parametri_facebook(queries), "Facebook")
 
 
 async def cerca_multipla(queries: List[str]) -> List[Tuple[Dict, str]]:
@@ -155,26 +102,29 @@ async def cerca_multipla(queries: List[str]) -> List[Tuple[Dict, str]]:
     singole = {
         "subito": (cerca_subito, "Subito.it"),
         "ebay": (cerca_ebay, "eBay"),
+        "vinted": (cerca_vinted, "Vinted"),
         "wallapop": (cerca_wallapop, "Wallapop"),
     }
     multiple = {
-        "vinted": (cerca_vinted, "Vinted"),
         "etsy": (cerca_etsy, "Etsy"),
+        "facebook": (cerca_facebook, "Facebook Marketplace"),
     }
 
-    tasks = [
-        ricerca(funzione, query, sito)
-        for chiave, (funzione, sito) in singole.items()
-        if filtri.SITI.get(chiave)
-        for query in queries
-    ]
-    tasks += [
-        ricerca(funzione, queries, sito)
-        for chiave, (funzione, sito) in multiple.items()
-        if filtri.SITI.get(chiave)
-    ]
-    if FACEBOOK_ACTOR:
-        tasks.append(ricerca(cerca_facebook, queries, "Facebook Marketplace"))
+    def attivo(sito: str) -> bool:
+        if not filtri.SITI.get(sito):
+            return False
+        if not ACTOR[sito]:
+            logger.warning("%s saltato: manca %s_ACTOR nel file .env", sito, sito.upper())
+            return False
+        return True
+
+    tasks = []
+    for chiave, (funzione, sito) in singole.items():
+        if attivo(chiave):
+            tasks += [ricerca(funzione, query, sito) for query in queries]
+    for chiave, (funzione, sito) in multiple.items():
+        if attivo(chiave):
+            tasks.append(ricerca(funzione, queries, sito))
 
     gruppi = await asyncio.gather(*tasks)
     # Controllo finale del prezzo su tutte le piattaforme
