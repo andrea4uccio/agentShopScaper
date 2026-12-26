@@ -1,9 +1,8 @@
 """Ricerca di accessori e materiali per realizzare abiti del Settecento veneziano."""
 import logging
-import re
 from typing import Dict, List, Optional
 
-from llm_ollama import NUMERO_QUERY, chiedi_json
+from llm_ollama import NUMERO_QUERY, chiedi_json, separa_voci, unisci_query
 
 logger = logging.getLogger(__name__)
 
@@ -19,21 +18,29 @@ ACCESSORI = [
     "bottoni gioiello d'epoca",
     "nastri di raso e fiocchi",
     "fibbie per scarpe d'epoca",
+    "tricorno",
+    "parrucca settecentesca",
+    "ventaglio d'epoca",
+    "maschera veneziana bauta",
     "panier e corsetto stecche",
+    "piume decorative per cappelli",
 ]
 
 
 def genera_query_accessori(richiesta: str, numero_query: int = NUMERO_QUERY) -> List[str]:
+    generica = richiesta == RICHIESTA_GENERICA
+    # La richiesta generica non è un buon termine di ricerca
+    voci = [] if generica else separa_voci(richiesta)
     prompt = f"""
 Sei un sarto esperto di abiti del Settecento veneziano.
-Richiesta dell'utente: {richiesta!r}
+Ricerche indicate dall'utente: {voci or richiesta!r}
 
 Genera {numero_query} query in italiano per marketplace, per trovare ACCESSORI, TESSUTI
 e ORNAMENTI utili a realizzare abiti del 700 (non abiti completi).
 Esempi di categorie: {", ".join(ACCESSORI)}.
 
 Regole:
-- Se la richiesta nomina un oggetto preciso, cerca solo quello e le sue varianti.
+- Se l'utente nomina oggetti precisi, cerca solo quelli e le loro varianti, coprendoli tutti.
 - Massimo 5 parole per query, diverse tra loro, come le scriverebbe un venditore.
 
 Rispondi in JSON: {{"queries": ["...", "..."]}}
@@ -43,21 +50,13 @@ Rispondi in JSON: {{"queries": ["...", "..."]}}
         "properties": {"queries": {"type": "array", "items": {"type": "string"}}},
         "required": ["queries"],
     }
-    generica = richiesta == RICHIESTA_GENERICA
     try:
         generate = chiedi_json(prompt, schema, 0.4)["queries"]
     except Exception:
         logger.exception("Errore Ollama nella generazione delle query accessori")
-        generate = ACCESSORI if generica else [f"{richiesta} d'epoca", f"{richiesta} vintage"]
+        generate = ACCESSORI if generica else [f"{v} d'epoca" for v in voci]
 
-    # La richiesta generica non è un buon termine di ricerca: si usa solo se precisa
-    uniche = {}
-    for q in ([] if generica else [richiesta]) + list(generate):
-        if isinstance(q, str):
-            q = re.sub(r"\s+", " ", q).strip()
-            if q:
-                uniche.setdefault(q.casefold(), q)
-    return list(uniche.values())[:numero_query]
+    return unisci_query(voci, generate, numero_query)
 
 
 def verifica_accessorio(annuncio: Dict, richiesta: str) -> Optional[bool]:
@@ -75,7 +74,8 @@ Descrizione: {descrizione}
 Rispondi SI se è un accessorio, un tessuto o un ornamento adatto a un abito in stile 700:
 velluti, broccati, damaschi, pizzi, jabot, passamanerie, bottoni, nastri, fibbie,
 tricorni, parrucche, ventagli, maschere veneziane, piume, gioielli in stile, panier.
-Se la richiesta nomina un oggetto preciso, accetta solo quello.
+Se l'utente nomina oggetti precisi (anche più di uno, separati da virgola),
+accetta solo quelli.
 
 Rispondi NO a: abiti completi, oggetti per la casa, quadri, libri, bambole,
 articoli chiaramente moderni o di Halloween.

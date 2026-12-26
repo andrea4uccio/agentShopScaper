@@ -31,16 +31,33 @@ def chiedi_json(prompt: str, schema: Dict, temperatura: float) -> Dict:
 
 # ====================== GENERAZIONE QUERY ======================
 
+def separa_voci(testo: str) -> List[str]:
+    """'jabot, velluto rosso' -> ['jabot', 'velluto rosso']"""
+    return [v.strip() for v in testo.split(",") if v.strip()]
+
+
+def unisci_query(voci: List[str], generate: List[str], numero_query: int) -> List[str]:
+    """Prima le voci dell'utente (tutte), poi quelle dell'IA, senza doppioni."""
+    uniche = {}
+    for q in [*voci, *generate]:
+        if isinstance(q, str):
+            q = re.sub(r"\s+", " ", q).strip()
+            if q:
+                uniche.setdefault(q.casefold(), q)
+    return list(uniche.values())[:max(numero_query, len(voci))]
+
 def genera_query(ricerca_utente: str, numero_query: int = NUMERO_QUERY) -> List[str]:
     """Trasforma la richiesta dell'utente in query mirate per i marketplace."""
+    voci = separa_voci(ricerca_utente)
     prompt = f"""
 Sei un esperto di abiti storici del Settecento veneziano.
-Richiesta dell'utente: {ricerca_utente!r}
+Ricerche indicate dall'utente: {voci!r}
+Usale tutte come punto di partenza e distribuisci le varianti tra loro.
 
-Genera esattamente {numero_query} query di ricerca in italiano per Subito.it ed eBay Italia, compresa la richiesta originale dell'utente.
+Genera esattamente {numero_query} query di ricerca in italiano per Subito.it ed eBay Italia, comprese quelle indicate dall'utente.
 
 Regole:
-- Resta fedele alla richiesta (genere, tipo di capo, stile). Non aggiungere colori o materiali non richiesti.
+- Resta fedele alle ricerche indicate (genere, tipo di capo, stile). Non aggiungere colori o materiali non richiesti.
 - Massimo 5-7 parole per query, diverse tra loro.
 - Usa termini storici (robe à la française, robe à l'anglaise, justaucorps, redingote, frac, gilet, corsetto, panier, fichu, tricorno) solo se pertinenti.
 - Usa anche termini da venditore (abito storico, costume d'epoca, abito settecentesco, abito 1700, costume teatrale).
@@ -58,21 +75,9 @@ Rispondi in JSON: {{"queries": ["...", "..."]}}
         generate = chiedi_json(prompt, schema, 0.4)["queries"]
     except Exception:
         logger.exception("Errore Ollama nella generazione delle query")
-        generate = [
-            f"{ricerca_utente} XVIII secolo",
-            f"{ricerca_utente} settecentesco",
-            f"{ricerca_utente} costume storico",
-            "abito settecentesco XVIII secolo",
-        ]
+        generate = [f"{v} {extra}" for extra in ("settecentesco", "XVIII secolo") for v in voci]
 
-    # La richiesta originale è sempre la prima; poi le query senza doppioni
-    uniche = {}
-    for q in [ricerca_utente, *generate]:
-        if isinstance(q, str):
-            q = re.sub(r"\s+", " ", q).strip()
-            if q:
-                uniche.setdefault(q.casefold(), q)
-    return list(uniche.values())[:numero_query]
+    return unisci_query(voci, generate, numero_query)
 
 
 # ====================== VERIFICA PERTINENZA ======================
@@ -95,7 +100,7 @@ def verifica_pertinenza(annuncio: Dict, query_originale: str) -> Optional[bool]:
     prompt = f"""
 Sei un filtro rigoroso per un bot che cerca SOLO ABBIGLIAMENTO.
 
-Richiesta dell'utente: {query_originale!r}
+Richiesta dell'utente (più voci sono separate da virgola): {query_originale!r}
 
 Annuncio:
 Titolo: {titolo}
