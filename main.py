@@ -8,8 +8,16 @@ from urllib.parse import urlparse, urlunparse
 from dotenv import load_dotenv
 from telegram import InputMediaPhoto, Update
 from telegram.constants import ParseMode
-from telegram.ext import Application, CommandHandler, ContextTypes
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    ContextTypes,
+    ConversationHandler,
+    MessageHandler,
+    filters,
+)
 
+from accessori import genera_query_accessori, verifica_accessorio
 from llm_ollama import genera_query, verifica_pertinenza
 from searchScrape import cerca_multipla
 
@@ -156,23 +164,58 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Ciao! Sono il tuo cercatore di abiti storici del Settecento veneziano.\n\n"
         "Uso l'intelligenza artificiale per generare più ricerche e trovare annunci su:\n\n"
         "• Subito.it\n• eBay\n• Vinted\n• Wallapop\n• Etsy\n• Facebook Marketplace\n\n"
-        "Comando:\n/cerca <parole chiave>\n\n"
-        "Esempio:\n/cerca abiti veneziani del 700"
+        "Comandi:\n/cercaabito\n/cercaaccessorio\n\n"
+        "Scegli un comando e poi scrivi cosa cerchi."
     )
 
 
-async def cerca(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not context.args:
-        await update.message.reply_text("Scrivi cosa vuoi cercare dopo /cerca")
-        return
+ATTESA_ABITO, ATTESA_ACCESSORIO = range(2)
 
-    richiesta = " ".join(context.args)
+
+async def cerca_abito(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if context.args:  # testo scritto insieme al comando
+        richiesta = " ".join(context.args)
+        await esegui_ricerca(update, context, richiesta, genera_query, verifica_pertinenza)
+        return ConversationHandler.END
+    await update.message.reply_text("Che abito cerchi? (/annulla per uscire)")
+    return ATTESA_ABITO
+
+
+async def ricevi_abito(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await esegui_ricerca(update, context, update.message.text, genera_query, verifica_pertinenza)
+    return ConversationHandler.END
+
+
+async def cerca_accessorio(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if context.args:
+        richiesta = " ".join(context.args)
+        await esegui_ricerca(
+            update, context, richiesta, genera_query_accessori, verifica_accessorio
+        )
+        return ConversationHandler.END
+    await update.message.reply_text("Che accessorio cerchi? (/annulla per uscire)")
+    return ATTESA_ACCESSORIO
+
+
+async def ricevi_accessorio(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await esegui_ricerca(
+        update, context, update.message.text, genera_query_accessori, verifica_accessorio
+    )
+    return ConversationHandler.END
+
+
+async def annulla(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("Ricerca annullata.")
+    return ConversationHandler.END
+
+
+async def esegui_ricerca(update, context, richiesta, genera, verifica):
     chat_id = update.effective_chat.id
 
     try:
         await update.message.reply_text(f"🧠 Sto elaborando la ricerca:\n\n{richiesta}")
 
-        queries = await asyncio.to_thread(genera_query, richiesta)
+        queries = await asyncio.to_thread(genera, richiesta)
         if not queries:
             await context.bot.send_message(chat_id, "Non sono riuscito a generare le query.")
             return
@@ -210,7 +253,7 @@ async def cerca(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await invia_annuncio(context, chat_id, annuncio, sito, ETICHETTA_NO_IA)
                 continue
 
-            esito = await asyncio.to_thread(verifica_pertinenza, annuncio, richiesta)
+            esito = await asyncio.to_thread(verifica, annuncio, richiesta)
             if esito is True:
                 approvati += 1
                 await invia_annuncio(context, chat_id, annuncio, sito, ETICHETTA_OK)
@@ -261,7 +304,21 @@ async def cerca(update: Update, context: ContextTypes.DEFAULT_TYPE):
 def main():
     application = Application.builder().token(TELEGRAM_TOKEN).build()
     application.add_handler(CommandHandler("start", start))
-    application.add_handler(CommandHandler("cerca", cerca))
+    testo = filters.TEXT & ~filters.COMMAND
+    application.add_handler(
+        ConversationHandler(
+            entry_points=[
+                CommandHandler("cercaabito", cerca_abito),
+                CommandHandler("cercaaccessorio", cerca_accessorio),
+            ],
+            states={
+                ATTESA_ABITO: [MessageHandler(testo, ricevi_abito)],
+                ATTESA_ACCESSORIO: [MessageHandler(testo, ricevi_accessorio)],
+            },
+            fallbacks=[CommandHandler("annulla", annulla)],
+            allow_reentry=True,
+        )
+    )
     logger.info("Bot avviato. Premi Ctrl+C per fermarlo.")
     application.run_polling()
 

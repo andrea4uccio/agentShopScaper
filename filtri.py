@@ -19,7 +19,7 @@ RAGGIO_KM = 100               # None = nessun limite di distanza
 FACEBOOK_LOCALITA = "Mirano"
 MERCATO = "it"                # paese per Vinted, Wallapop ed eBay
 
-MAX_ITEM = 25                 # annunci per query e per sito
+MAX_ITEM = 5                # annunci per query e per sito
 
 # True = sito attivo, False = spento
 SITI = {
